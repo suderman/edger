@@ -220,13 +220,15 @@ A frame closes only when another frame on its display can take focus."
   "Letters of the Edger keys Emacs handles itself in the selected window.
 h/j/k/l: a window that way; H/J/K/L: a divider on that axis; w: something
 to close before the pane."
-  (concat
-   (mapconcat (lambda (d) (if (edger--neighbor (car d)) (cdr d) ""))
-              '((left . "h") (down . "j") (up . "k") (right . "l")) "")
-   (mapconcat (lambda (d) (let ((w (edger--resize-windows (car d))))
-                            (if (or (car w) (cdr w)) (upcase (cdr d)) "")))
-              '((left . "h") (down . "j") (up . "k") (right . "l")) "")
-   (if (edger--close-local-p) "w" "")))
+  (if (one-window-p t)
+      (if (edger--close-local-p) "w" "")
+    (concat
+     (mapconcat (lambda (d) (if (edger--neighbor (car d)) (cdr d) ""))
+                '((left . "h") (down . "j") (up . "k") (right . "l")) "")
+     (mapconcat (lambda (d) (let ((w (edger--resize-windows (car d))))
+                              (if (or (car w) (cdr w)) (upcase (cdr d)) "")))
+                '((left . "h") (down . "j") (up . "k") (right . "l")) "")
+     (if (edger--close-local-p) "w" ""))))
 
 (defvar edger--published nil
   "Per Core terminal: (KEYS . COUNT), the last keys published and how many
@@ -248,6 +250,20 @@ the keys it sent."
                    (edger--hc-label terminal "edger.local" (format "%s:%d" keys count)))
           (setf (alist-get terminal edger--published nil nil #'equal) (cons keys count)))))))
 
+(defun edger--publish-after-command ()
+  "Publish Edger state after an Edger command, or once for a new terminal.
+Ordinary commands such as scrolling and typing cannot change window
+layout, so skipping them avoids `window-in-direction' layout scans."
+  (when (or (memq this-command edger--commands)
+            (when-let* ((terminal (and (eq (edger--pane-context) 'app)
+                                       (edger--hc-terminal))))
+              (not (assoc terminal edger--published))))
+    (edger--publish)))
+
+(defun edger--publish-layout (&rest _)
+  "Publish Edger state when window, tab, or frame layout changes."
+  (edger--publish))
+
 (defvar edger-mode-map (make-sparse-keymap)
   "Keymap for `edger-mode'.")
 
@@ -257,8 +273,21 @@ the keys it sent."
   :global t
   :keymap edger-mode-map
   (if edger-mode
-      (add-hook 'post-command-hook #'edger--publish)
-    (remove-hook 'post-command-hook #'edger--publish)))
+      (progn
+        (add-hook 'post-command-hook #'edger--publish-after-command)
+        (add-hook 'window-configuration-change-hook #'edger--publish-layout)
+        (add-hook 'window-selection-change-functions #'edger--publish-layout)
+        (add-hook 'tab-bar-tab-post-open-functions #'edger--publish-layout)
+        (add-hook 'tab-bar-tab-post-change-functions #'edger--publish-layout)
+        (add-hook 'after-make-frame-functions #'edger--publish-layout)
+        (add-hook 'delete-frame-functions #'edger--publish-layout))
+    (remove-hook 'post-command-hook #'edger--publish-after-command)
+    (remove-hook 'window-configuration-change-hook #'edger--publish-layout)
+    (remove-hook 'window-selection-change-functions #'edger--publish-layout)
+    (remove-hook 'tab-bar-tab-post-open-functions #'edger--publish-layout)
+    (remove-hook 'tab-bar-tab-post-change-functions #'edger--publish-layout)
+    (remove-hook 'after-make-frame-functions #'edger--publish-layout)
+    (remove-hook 'delete-frame-functions #'edger--publish-layout)))
 
 (defun edger-setup (&optional modifier horizontal vertical close)
   "Bind Edger keys with MODIFIER and HORIZONTAL, VERTICAL, CLOSE letters.

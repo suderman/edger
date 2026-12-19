@@ -321,3 +321,34 @@
           (should (equal (car labels) '("t7" "edger.local" "hHLw:1")))
           (edger--publish)
           (should (equal (car labels) '("t7" "edger.local" "hHLw:2"))))))))
+
+(ert-deftest edger-single-window-and-ordinary-commands-skip-layout-scans ()
+  (save-window-excursion
+    (delete-other-windows)
+    (let ((process-environment (append '("HC_TERMINAL_ID=t8" "TMUX" "TMUX_PANE" "HERDR_PANE_ID")
+                                       process-environment))
+          (edger--published nil)
+          (scans 0)
+          labels)
+      (cl-letf (((symbol-function 'window-in-direction)
+                 (lambda (&rest _) (setq scans (1+ scans)) nil))
+                ((symbol-function 'edger--hc-label)
+                 (lambda (terminal key value) (push (list terminal key value) labels) t)))
+        ;; Single window skips window-in-direction altogether.
+        (should (equal (edger--local-keys) ""))
+        (should (= scans 0))
+        ;; First command publishes once for a new terminal; subsequent ordinary
+        ;; commands skip publishing even after a split until layout hooks run.
+        (let ((this-command 'mwheel-scroll))
+          (edger--publish-after-command)
+          (should (= (length labels) 1))
+          (split-window-right)
+          (edger--publish-after-command)
+          (should (= (length labels) 1))
+          (should (= scans 0)))
+        ;; Layout hook publishes the split; Edger commands keep advancing count.
+        (edger--publish-layout)
+        (should (= (length labels) 2))
+        (let ((this-command 'edger-right))
+          (edger--publish-after-command)
+          (should (= (length labels) 3)))))))
