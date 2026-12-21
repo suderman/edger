@@ -123,8 +123,14 @@ One long-lived `hc connect' carries every label, so no process starts."
                                     (and session (list (concat "HC_SESSION=" session)))))))
                   process-environment)))
     (when backend
-      (unless (eq 0 (apply #'call-process edger-executable nil nil nil "cross" args))
-        (user-error "Edger could not %s" (mapconcat #'identity args " "))))))
+      (if (equal args '("clear"))
+          ;; Clearing pending multiplexer boundary state never needs to block editing.
+          (ignore-errors
+            (make-process :name "edger-clear" :noquery t :connection-type 'pipe
+                          :command (append (list edger-executable "cross") args)
+                          :filter #'ignore :sentinel #'ignore))
+        (unless (eq 0 (apply #'call-process edger-executable nil nil nil "cross" args))
+          (user-error "Edger could not %s" (mapconcat #'identity args " ")))))))
 
 (defun edger--clear ()
   "Clear a pending multiplexer boundary after local navigation."
@@ -254,11 +260,15 @@ the keys it sent."
   "Publish Edger state after an Edger command, or once for a new terminal.
 Ordinary commands such as scrolling and typing cannot change window
 layout, so skipping them avoids `window-in-direction' layout scans."
-  (when (or (memq this-command edger--commands)
-            (when-let* ((terminal (and (eq (edger--pane-context) 'app)
-                                       (edger--hc-terminal))))
-              (not (assoc terminal edger--published))))
-    (edger--publish)))
+  (unless (display-graphic-p)
+    (when (or (memq this-command edger--commands)
+              (let ((id (frame-parameter (selected-frame) 'edger-hc-terminal-id)))
+                (if id
+                    (not (assoc id edger--published))
+                  (when-let* ((terminal (and (eq (edger--pane-context) 'app)
+                                             (edger--hc-terminal))))
+                    (not (assoc terminal edger--published))))))
+      (edger--publish))))
 
 (defun edger--publish-layout (&rest _)
   "Publish Edger state when window, tab, or frame layout changes."
